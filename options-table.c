@@ -1164,7 +1164,8 @@ const struct options_table_entry options_table[] = {
 			 "[#{scroll_position}/#{history_size}]"
 			 "#{?search_timed_out, (timed out),"
 			 "#{?search_count, (#{search_count}"
-			 "#{?search_count_partial,+,} results),}}",
+			 "#{?search_count_partial,+,} results),}}"
+			 "#{joinmode}",
 	  .text = "Format of the position indicator in copy mode."
 	},
 

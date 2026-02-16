@@ -232,6 +232,21 @@ struct window_copy_cmd_state {
  * of output-lines from a command, it points at a newly-allocated screen
  * structure (which is deallocated when the mode ends).
  */
+enum window_copy_join_mode {
+	WINDOW_COPY_JOIN_NEWLINE,
+	WINDOW_COPY_JOIN_NONE,
+	WINDOW_COPY_JOIN_SPACE,
+	WINDOW_COPY_JOIN_COMMA,
+	WINDOW_COPY_JOIN_MAX
+};
+static const struct { const char *header; const char *delimiter; size_t delimlen; }
+window_copy_join_modes[] = {
+	{ "",                       "\n", 1 },
+	{ " [joined]",              "",   0 },
+	{ " [joined with spaces]", " ",  1 },
+	{ " [joined with commas]", ",",  1 },
+};
+
 struct window_copy_mode_data {
 	struct screen	 screen;
 
@@ -264,6 +279,12 @@ struct window_copy_mode_data {
 	int		 rectflag;	/* in rectangle copy mode? */
 	int		 scroll_exit;	/* exit on scroll to end? */
 	int		 hide_position;	/* hide position marker */
+	enum window_copy_join_mode joinmode;
+
+	int		 leftprunex_set;
+	u_int		 leftprunex;
+	int		 rightprunex_set;
+	u_int		 rightprunex;
 
 	enum {
 		SEL_CHAR,		/* select one char at a time */
@@ -936,6 +957,8 @@ window_copy_formats(struct window_mode_entry *wme, struct format_tree *ft)
 
 	format_add(ft, "scroll_position", "%d", data->oy);
 	format_add(ft, "rectangle_toggle", "%d", data->rectflag);
+	format_add(ft, "joinmode", "%s",
+	    window_copy_join_modes[data->joinmode].header);
 
 	format_add(ft, "copy_cursor_x", "%d", data->cx);
 	format_add(ft, "copy_cursor_y", "%d", data->cy);
@@ -1164,6 +1187,15 @@ static enum window_copy_cmd_action
 window_copy_cmd_cancel(__unused struct window_copy_cmd_state *cs)
 {
 	return (WINDOW_COPY_CMD_CANCEL);
+}
+
+static enum window_copy_cmd_action
+window_copy_cmd_change_joinmode(struct window_copy_cmd_state *cs)
+{
+	struct window_copy_mode_data	*data = cs->wme->data;
+
+	data->joinmode = (data->joinmode + 1) % WINDOW_COPY_JOIN_MAX;
+	return (WINDOW_COPY_CMD_REDRAW);
 }
 
 static enum window_copy_cmd_action
@@ -1706,6 +1738,21 @@ window_copy_cmd_jump_reverse(struct window_copy_cmd_state *cs)
 }
 
 static enum window_copy_cmd_action
+window_copy_cmd_left_prune(struct window_copy_cmd_state *cs)
+{
+	struct window_copy_mode_data	*data = cs->wme->data;
+
+	if (data->rectflag)
+		return (WINDOW_COPY_CMD_NOTHING);
+	if (!data->rightprunex_set || data->cx <= data->rightprunex) {
+		data->leftprunex = data->cx;
+		data->leftprunex_set = 1;
+		window_copy_update_selection(cs->wme, 1, 0);
+	}
+	return (WINDOW_COPY_CMD_REDRAW);
+}
+
+static enum window_copy_cmd_action
 window_copy_cmd_middle_line(struct window_copy_cmd_state *cs)
 {
 	struct window_mode_entry	*wme = cs->wme;
@@ -2092,6 +2139,21 @@ window_copy_cmd_previous_word(struct window_copy_cmd_state *cs)
 }
 
 static enum window_copy_cmd_action
+window_copy_cmd_right_prune(struct window_copy_cmd_state *cs)
+{
+	struct window_copy_mode_data	*data = cs->wme->data;
+
+	if (data->rectflag)
+		return (WINDOW_COPY_CMD_NOTHING);
+	if (!data->leftprunex_set || data->cx >= data->leftprunex) {
+		data->rightprunex = data->cx;
+		data->rightprunex_set = 1;
+		window_copy_update_selection(cs->wme, 1, 0);
+	}
+	return (WINDOW_COPY_CMD_REDRAW);
+}
+
+static enum window_copy_cmd_action
 window_copy_cmd_rectangle_on(struct window_copy_cmd_state *cs)
 {
 	struct window_mode_entry	*wme = cs->wme;
@@ -2296,6 +2358,24 @@ window_copy_cmd_start_of_line(struct window_copy_cmd_state *cs)
 
 	window_copy_cursor_start_of_line(wme);
 	return (WINDOW_COPY_CMD_NOTHING);
+}
+
+static enum window_copy_cmd_action
+window_copy_cmd_start_or_copy_selection(struct window_copy_cmd_state *cs)
+{
+	struct window_mode_entry	*wme = cs->wme;
+	struct window_copy_mode_data	*data = wme->data;
+
+	if (data->screen.sel != NULL) {
+		window_copy_cmd_copy_selection_no_clear(cs);
+		window_copy_clear_selection(wme);
+		return (WINDOW_COPY_CMD_CANCEL);
+	}
+
+	data->lineflag = LINE_SEL_NONE;
+	data->selflag = SEL_CHAR;
+	window_copy_start_selection(wme);
+	return (WINDOW_COPY_CMD_REDRAW);
 }
 
 static enum window_copy_cmd_action
@@ -2758,6 +2838,11 @@ static const struct {
 	  .clear = WINDOW_COPY_CMD_CLEAR_ALWAYS,
 	  .f = window_copy_cmd_cancel
 	},
+	{ .command = "change-joinmode",
+	  .args = { "", 0, 0, NULL },
+	  .clear = WINDOW_COPY_CMD_CLEAR_NEVER,
+	  .f = window_copy_cmd_change_joinmode
+	},
 	{ .command = "clear-selection",
 	  .args = { "", 0, 0, NULL },
 	  .clear = WINDOW_COPY_CMD_CLEAR_ALWAYS,
@@ -2938,6 +3023,11 @@ static const struct {
 	  .clear = WINDOW_COPY_CMD_CLEAR_ALWAYS,
 	  .f = window_copy_cmd_jump_to_mark
 	},
+	{ .command = "left-prune",
+	  .args = { "", 0, 0, NULL },
+	  .clear = WINDOW_COPY_CMD_CLEAR_NEVER,
+	  .f = window_copy_cmd_left_prune
+	},
 	{ .command = "next-prompt",
 	  .args = { "o", 0, 0, NULL },
 	  .clear = WINDOW_COPY_CMD_CLEAR_ALWAYS,
@@ -3058,6 +3148,11 @@ static const struct {
 	  .clear = WINDOW_COPY_CMD_CLEAR_ALWAYS,
 	  .f = window_copy_cmd_refresh_from_pane
 	},
+	{ .command = "right-prune",
+	  .args = { "", 0, 0, NULL },
+	  .clear = WINDOW_COPY_CMD_CLEAR_NEVER,
+	  .f = window_copy_cmd_right_prune
+	},
 	{ .command = "scroll-bottom",
 	  .args = { "", 0, 0, NULL },
 	  .clear = WINDOW_COPY_CMD_CLEAR_ALWAYS,
@@ -3157,6 +3252,11 @@ static const struct {
 	  .args = { "", 0, 0, NULL },
 	  .clear = WINDOW_COPY_CMD_CLEAR_EMACS_ONLY,
 	  .f = window_copy_cmd_start_of_line
+	},
+	{ .command = "start-or-copy-selection",
+	  .args = { "CP", 0, 1, NULL },
+	  .clear = WINDOW_COPY_CMD_CLEAR_ALWAYS,
+	  .f = window_copy_cmd_start_or_copy_selection
 	},
 	{ .command = "stop-selection",
 	  .args = { "", 0, 0, NULL },
@@ -4734,6 +4834,9 @@ window_copy_start_selection(struct window_mode_entry *wme)
 
 	data->cursordrag = CURSORDRAG_ENDSEL;
 
+	data->leftprunex_set = 0;
+	data->rightprunex_set = 0;
+
 	window_copy_set_selection(wme, 1, 0);
 }
 
@@ -4820,7 +4923,8 @@ window_copy_set_selection(struct window_mode_entry *wme, int may_redraw,
 	gc.flags |= GRID_FLAG_NOPALETTE;
 	format_free(ft);
 	screen_set_selection(s, sx, sy, endsx, endsy, data->rectflag,
-	    data->modekeys, &gc);
+	    data->modekeys, &gc, data->leftprunex_set, data->leftprunex,
+	    data->rightprunex_set, data->rightprunex);
 
 	if (data->rectflag && may_redraw) {
 		/*
@@ -4947,6 +5051,20 @@ window_copy_get_selection(struct window_mode_entry *wme, size_t *len)
 		restsx = 0;
 	}
 
+	/* Apply prune boundaries. */
+	if (data->leftprunex_set) {
+		if (firstsx < data->leftprunex)
+			firstsx = data->leftprunex;
+		if (restsx < data->leftprunex)
+			restsx = data->leftprunex;
+	}
+	if (data->rightprunex_set) {
+		if (lastex > data->rightprunex + 1)
+			lastex = data->rightprunex + 1;
+		if (restex > data->rightprunex + 1)
+			restex = data->rightprunex + 1;
+	}
+
 	/* Copy the lines. */
 	for (i = sy; i <= ey; i++) {
 		window_copy_copy_line(wme, &buf, &off, i,
@@ -4960,8 +5078,13 @@ window_copy_get_selection(struct window_mode_entry *wme, size_t *len)
 		*len = 0;
 		return (NULL);
 	}
-	 /* Remove final \n (unless at end in vi mode). */
-	if (keys == MODEKEY_EMACS || lastex <= ey_last) {
+	 /* Remove final delimiter (unless at end in vi mode with newlines). */
+	if (data->joinmode != WINDOW_COPY_JOIN_NEWLINE) {
+		size_t	delimlen;
+		delimlen = window_copy_join_modes[data->joinmode].delimlen;
+		if (off >= delimlen)
+			off -= delimlen;
+	} else if (keys == MODEKEY_EMACS || lastex <= ey_last) {
 		if (~grid_get_line(data->backing->grid, ey)->flags &
 		    GRID_LINE_WRAPPED || lastex != ey_last)
 			off -= 1;
@@ -5138,10 +5261,18 @@ window_copy_copy_line(struct window_mode_entry *wme, char **buf, size_t *off,
 		}
 	}
 
-	/* Only add a newline if the line wasn't wrapped. */
+	/* Only add a delimiter if the line wasn't wrapped. */
 	if (!wrapped || ex != xx) {
-		*buf = xrealloc(*buf, (*off) + 1);
-		(*buf)[(*off)++] = '\n';
+		const char	*delim;
+		size_t		 delimlen;
+
+		delim = window_copy_join_modes[data->joinmode].delimiter;
+		delimlen = window_copy_join_modes[data->joinmode].delimlen;
+		if (delimlen > 0) {
+			*buf = xrealloc(*buf, (*off) + delimlen);
+			memcpy(*buf + *off, delim, delimlen);
+			*off += delimlen;
+		}
 	}
 }
 

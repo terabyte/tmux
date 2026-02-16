@@ -36,6 +36,11 @@ struct screen_sel {
 	u_int		 ex;
 	u_int		 ey;
 
+	int		 leftprunex_set;
+	u_int		 leftprunex;
+	int		 rightprunex_set;
+	u_int		 rightprunex;
+
 	struct grid_cell cell;
 };
 
@@ -442,7 +447,9 @@ screen_resize_y(struct screen *s, u_int sy, int eat_empty, u_int *cy)
 /* Set selection. */
 void
 screen_set_selection(struct screen *s, u_int sx, u_int sy,
-    u_int ex, u_int ey, u_int rectangle, int modekeys, struct grid_cell *gc)
+    u_int ex, u_int ey, u_int rectangle, int modekeys, struct grid_cell *gc,
+    int leftprunex_set, u_int leftprunex, int rightprunex_set,
+    u_int rightprunex)
 {
 	if (s->sel == NULL)
 		s->sel = xcalloc(1, sizeof *s->sel);
@@ -456,6 +463,11 @@ screen_set_selection(struct screen *s, u_int sx, u_int sy,
 	s->sel->sy = sy;
 	s->sel->ex = ex;
 	s->sel->ey = ey;
+
+	s->sel->leftprunex_set = leftprunex_set;
+	s->sel->leftprunex = leftprunex;
+	s->sel->rightprunex_set = rightprunex_set;
+	s->sel->rightprunex = rightprunex;
 }
 
 /* Clear selection. */
@@ -482,6 +494,11 @@ screen_check_selection(struct screen *s, u_int px, u_int py)
 	u_int			 xx;
 
 	if (sel == NULL || sel->hidden)
+		return (0);
+
+	if (sel->leftprunex_set && px < sel->leftprunex)
+		return (0);
+	if (sel->rightprunex_set && px > sel->rightprunex)
 		return (0);
 
 	if (sel->rectangle) {
