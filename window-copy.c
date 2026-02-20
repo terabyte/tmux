@@ -481,6 +481,9 @@ window_copy_init(struct window_mode_entry *wme,
 		data->oy = 0;
 	}
 
+	data->lastcx = cx;
+	data->lastsx = window_copy_find_length(wme, cy);
+
 	data->scroll_exit = args_has(args, 'e');
 	data->hide_position = args_has(args, 'H');
 
@@ -5084,7 +5087,7 @@ window_copy_get_selection(struct window_mode_entry *wme, size_t *len)
 		delimlen = window_copy_join_modes[data->joinmode].delimlen;
 		if (off >= delimlen)
 			off -= delimlen;
-	} else if (keys == MODEKEY_EMACS || lastex <= ey_last) {
+	} else if (keys == MODEKEY_EMACS || sy == ey || lastex <= ey_last) {
 		if (~grid_get_line(data->backing->grid, ey)->flags &
 		    GRID_LINE_WRAPPED || lastex != ey_last)
 			off -= 1;
@@ -5368,6 +5371,11 @@ window_copy_cursor_end_of_line(struct window_mode_entry *wme)
 	else
 		grid_reader_cursor_end_of_line(&gr, 1, 0);
 	grid_reader_get_cursor(&gr, &px, &py);
+
+	/* In vi mode, stop on the last character, not past it. */
+	if (data->modekeys == MODEKEY_VI && px > 0)
+		px--;
+
 	window_copy_acquire_cursor_down(wme, hsize, screen_size_y(back_s),
 	    data->oy, oldy, px, py, 0);
 }
